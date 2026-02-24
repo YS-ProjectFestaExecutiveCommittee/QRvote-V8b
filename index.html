@@ -55,7 +55,7 @@
             padding: 1rem;
             background-color: var(--secondary-color);
             border-radius: 8px;
-            display: none; /* 初期状態は非表示 */
+            display: none;
         }
 
         .status-message {
@@ -73,7 +73,7 @@
         .success-message {
             color: var(--success-color);
             font-weight: 700;
-            font-size: 1.2rem;
+            font-size: 1.1rem;
         }
 
         .vote-btn {
@@ -87,25 +87,18 @@
             cursor: pointer;
             width: 100%;
             transition: background-color 0.3s, transform 0.1s;
-            display: none; /* 初期状態は非表示 */
+            display: none;
             font-family: 'Noto Sans JP', sans-serif;
         }
 
-        .vote-btn:hover {
-            background-color: #004494;
-        }
-
-        .vote-btn:active {
-            transform: scale(0.98);
-        }
-
+        .vote-btn:hover { background-color: #004494; }
+        .vote-btn:active { transform: scale(0.98); }
         .vote-btn:disabled {
             background-color: #cccccc;
             cursor: not-allowed;
             transform: none;
         }
 
-        /* ローディングスピナー */
         .loader {
             border: 4px solid #f3f3f3;
             border-top: 4px solid var(--primary-color);
@@ -148,9 +141,8 @@
         
         <button id="vote-btn" class="vote-btn">このブースに投票する</button>
 
-        <!-- セキュリティチェックの可視化 -->
         <div id="check-process">
-            <div id="chk-env" class="check-item">環境チェック: 実行中...</div>
+            <div id="chk-env" class="check-item">端末固有認証: 実行中...</div>
             <div id="chk-gps" class="check-item">位置情報チェック: 実行中...</div>
             <div id="chk-dup" class="check-item">重複投票チェック: 実行中...</div>
         </div>
@@ -160,7 +152,7 @@
         // ==========================================
         // 設定・定数
         // ==========================================
-        const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbyidueHeoFpHOvyBDSK6KuGEHJPyBxVnspRBp_3vKZ09qjWr6mCzhd9gdUDUhnmFmE/exec"; 
+        const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbweQgfF0DuMPtPdg1401AMbHCX3Af_v5CywDmsKkjtMkblaZOH3Stwv8-1jHcKpIE6ZBg/exec"; 
         
         const VENUE_LAT = 35.49084562257764;
         const VENUE_LNG = 139.63973432789132;
@@ -172,7 +164,7 @@
         let generatedVisitorId = null;
 
         // ==========================================
-        // ユーティリティ関数
+        // ユーティリティ
         // ==========================================
         function updateUI(state, message = "") {
             const loader = document.getElementById('loader');
@@ -226,109 +218,148 @@
         }
 
         // ==========================================
-        // 不正対策ロジック強化版 (誤検知防止対応)
+        // 強化版フィンガープリント生成群（別ブラウザ・再起動対策）
         // ==========================================
 
-        // 完全な一意性を担保するためのUUID生成（被り防止の核）
-        function generateUUID() {
-            return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
-                var r = Math.random() * 16 | 0, v = c === 'x' ? r : (r & 0x3 | 0x8);
-                return v.toString(16);
-            });
-        }
-
-        // 永続的なローカルシード（ID）の取得・保存
-        // イベント会場で同じWi-Fi・同じスマホを使っても別人と認識させるため
-        async function getPersistentSeed() {
-            let seed = localStorage.getItem('vote_device_seed');
-            if (!seed) {
-                seed = generateUUID();
-                localStorage.setItem('vote_device_seed', seed);
-                // Cookieにもバックアップ
-                const d = new Date();
-                d.setTime(d.getTime() + (365 * 24 * 60 * 60 * 1000));
-                document.cookie = `vote_device_seed=${seed}; expires=${d.toUTCString()}; path=/`;
-            }
-            return seed;
-        }
-
-        // IPアドレスの取得 (Abortion制御付きでフリーズ回避)
         async function getClientIP() {
             try {
                 const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), 3000); // 3秒で強制タイムアウト
-                const response = await fetch('https://api.ipify.org?format=json', { 
-                    signal: controller.signal 
-                });
+                const timeoutId = setTimeout(() => controller.abort(), 3000);
+                const response = await fetch('https://api.ipify.org?format=json', { signal: controller.signal });
                 clearTimeout(timeoutId);
                 const data = await response.json();
                 return data.ip;
             } catch (error) {
-                return 'unknown_ip_' + Math.random().toString(36).substring(7); // 失敗時もランダム性を担保
+                return 'unknown_ip';
             }
         }
 
-        // WebGLベンダー情報の取得
+        // 1. Audio Fingerprint (ハードウェアの音声処理特性)
+        async function getAudioFingerprint() {
+            try {
+                const audioCtx = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 44100, 44100);
+                const oscillator = audioCtx.createOscillator();
+                oscillator.type = 'triangle';
+                oscillator.frequency.value = 10000;
+                
+                const compressor = audioCtx.createDynamicsCompressor();
+                compressor.threshold.value = -50;
+                compressor.knee.value = 40;
+                compressor.ratio.value = 12;
+                compressor.reduction.value = -20;
+                compressor.attack.value = 0;
+                compressor.release.value = 0.25;
+
+                oscillator.connect(compressor);
+                compressor.connect(audioCtx.destination);
+                oscillator.start(0);
+
+                const renderPromise = audioCtx.startRendering();
+                const buffer = await renderPromise;
+                
+                let hash = 0;
+                const channelData = buffer.getChannelData(0);
+                for (let i = 4500; i < 5000; i++) {
+                    hash += Math.abs(channelData[i]);
+                }
+                return hash.toString();
+            } catch (e) {
+                return 'audio_fp_error';
+            }
+        }
+
+        // 2. 高度なCanvas Fingerprint
+        function getCanvasFingerprint() {
+            try {
+                const canvas = document.createElement('canvas');
+                const ctx = canvas.getContext('2d');
+                canvas.width = 200; canvas.height = 50;
+                ctx.textBaseline = "top";
+                ctx.font = "14px 'Arial'";
+                ctx.textBaseline = "alphabetic";
+                ctx.fillStyle = "#f60";
+                ctx.fillRect(125, 1, 62, 20);
+                ctx.fillStyle = "#069";
+                ctx.fillText("VoteSec2026, \ud83d\ude03", 2, 15);
+                ctx.fillStyle = "rgba(102, 204, 0, 0.7)";
+                ctx.fillText("VoteSec2026, \ud83d\ude03", 4, 17);
+                return canvas.toDataURL();
+            } catch (e) {
+                return 'canvas_error';
+            }
+        }
+
+        // 3. WebGL Fingerprint (GPU情報)
         function getWebGLFingerprint() {
             try {
                 const canvas = document.createElement('canvas');
                 const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
                 if (!gl) return 'no_webgl';
                 const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
-                if (!debugInfo) return 'no_debug_info';
-                return gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL) + '|' + gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL);
+                const vendor = debugInfo ? gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL) : 'unknown';
+                const renderer = debugInfo ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) : 'unknown';
+                return vendor + '|' + renderer;
             } catch (e) {
                 return 'error_webgl';
             }
         }
 
+        // 4. フォントレンダリング特性
+        function getFontFingerprint() {
+            try {
+                const span = document.createElement('span');
+                span.innerHTML = 'mmmmmmmmmmlli';
+                span.style.fontSize = '72px';
+                span.style.fontFamily = "'Arial', sans-serif";
+                span.style.visibility = 'hidden';
+                span.style.position = 'absolute';
+                document.body.appendChild(span);
+                const size = span.offsetWidth + 'x' + span.offsetHeight;
+                document.body.removeChild(span);
+                return size;
+            } catch (e) { return 'font_error'; }
+        }
+
         async function generateFingerprint() {
             try {
-                if (navigator.webdriver) {
-                    throw new Error("自動化プログラムからのアクセスは許可されていません。");
-                }
+                if (navigator.webdriver) throw new Error("自動化プログラムからのアクセスは許可されていません。");
 
-                const deviceSeed = await getPersistentSeed();
-                const clientIP = await getClientIP();
-                const webGLInfo = getWebGLFingerprint();
+                // 並列で特性を取得
+                const [clientIP, audioFp] = await Promise.all([
+                    getClientIP(),
+                    getAudioFingerprint()
+                ]);
 
-                // 簡易Canvas描画（グラフィック描画の癖を取得）
-                const canvas = document.createElement('canvas');
-                const ctx = canvas.getContext('2d');
-                ctx.textBaseline = "top";
-                ctx.font = "14px 'Arial'";
-                ctx.fillStyle = "#f60";
-                ctx.fillRect(125,1,62,20);
-                ctx.fillStyle = "#069";
-                ctx.fillText("VoteSec2026", 2, 15);
-                const canvasData = canvas.toDataURL();
-
-                // 端末固有情報を収集。ローカルシード(deviceSeed)を混ぜることで、
-                // IPアドレスや機種が完全に同一でもIDが被る（初回ブロックされる）不具合を防ぐ
+                // ランダムなUUIDを含めず、ブラウザ/ハードウェア特性のみで一意なハッシュを構成する。
+                // これにより、シークレットモードや別ブラウザで開いても同じIDが生成される。
                 const components = [
-                    deviceSeed, // ★最も重要な一意性担保要素
-                    clientIP, 
-                    webGLInfo, 
-                    navigator.hardwareConcurrency || 'unknown', 
-                    screen.width + 'x' + screen.height, 
-                    new Date().getTimezoneOffset(), 
-                    navigator.userAgent, 
-                    canvasData
+                    clientIP, // 会場Wi-Fi等の同一ネットワーク内で同機種の衝突を防ぐための要素
+                    audioFp,
+                    getCanvasFingerprint(),
+                    getWebGLFingerprint(),
+                    getFontFingerprint(),
+                    navigator.hardwareConcurrency || 'unknown',
+                    navigator.deviceMemory || 'unknown',
+                    screen.width + 'x' + screen.height + 'x' + (screen.colorDepth || ''),
+                    new Date().getTimezoneOffset(),
+                    navigator.platform
                 ].join('|||');
 
                 const fingerprint = await sha256(components);
-                updateCheckItem('chk-env', 'ok', '環境チェック: 正常 (ID生成完了)');
+                updateCheckItem('chk-env', 'ok', '端末固有認証: 正常 (ID生成完了)');
                 return fingerprint;
             } catch (error) {
-                updateCheckItem('chk-env', 'error', '環境チェック: 失敗');
+                updateCheckItem('chk-env', 'error', '端末固有認証: 失敗');
                 throw error;
             }
         }
 
-        // IndexedDB の初期化
+        // ==========================================
+        // 4重のローカルフラグ保存（Evercookie的アプローチ）
+        // ==========================================
         function initIndexedDB() {
             return new Promise((resolve, reject) => {
-                const request = indexedDB.open('VoteSystemDB', 1);
+                const request = indexedDB.open('VoteSystemDB_v2', 1);
                 request.onupgradeneeded = (e) => {
                     const db = e.target.result;
                     if (!db.objectStoreNames.contains('vote_records')) {
@@ -340,7 +371,6 @@
             });
         }
 
-        // IndexedDB のチェック
         async function checkIndexedDB() {
             try {
                 const db = await initIndexedDB();
@@ -351,33 +381,48 @@
                     req.onsuccess = () => resolve(!!req.result);
                     req.onerror = () => resolve(false);
                 });
-            } catch (e) {
-                return false;
-            }
+            } catch (e) { return false; }
         }
 
-        // 3重のローカルストレージチェック
+        async function checkCacheStorage() {
+            try {
+                if ('caches' in window) {
+                    const cache = await caches.open('vote-system-cache');
+                    const response = await cache.match('/vote-status');
+                    return !!response;
+                }
+            } catch (e) {}
+            return false;
+        }
+
+        async function saveCacheStorage(boothId) {
+            try {
+                if ('caches' in window) {
+                    const cache = await caches.open('vote-system-cache');
+                    const res = new Response(JSON.stringify({ voted: true, boothId: boothId }));
+                    await cache.put('/vote-status', res);
+                }
+            } catch (e) {}
+        }
+
         async function checkLocalVoteRecord() {
-            // 1. LocalStorage
+            // 4重チェック: 1つでも痕跡があれば投票済みとみなす
             const votedLocal = localStorage.getItem('has_voted');
-            // 2. Cookie
             const cookies = document.cookie.split(';');
             const votedCookie = cookies.some(c => c.trim().startsWith('has_voted=true'));
-            // 3. IndexedDB
             const votedIndexedDB = await checkIndexedDB();
+            const votedCache = await checkCacheStorage();
 
-            if (votedLocal || votedCookie || votedIndexedDB) {
+            if (votedLocal || votedCookie || votedIndexedDB || votedCache) {
                 updateCheckItem('chk-dup', 'error', '重複チェック: 既に投票済みの端末です');
-                throw new Error("既に投票が完了しています。一人一回までです。");
+                throw new Error("既にこの端末から投票が行われています。（一人一回までです）");
             }
             updateCheckItem('chk-dup', 'ok', '重複チェック: クリア');
         }
 
-        // 3つのストレージ全てにフラグを保存
         async function saveLocalVoteRecord(boothId) {
             localStorage.setItem('has_voted', 'true');
             localStorage.setItem('voted_booth', boothId);
-            
             const d = new Date();
             d.setTime(d.getTime() + (365 * 24 * 60 * 60 * 1000));
             document.cookie = `has_voted=true; expires=${d.toUTCString()}; path=/`;
@@ -385,14 +430,15 @@
             try {
                 const db = await initIndexedDB();
                 const tx = db.transaction('vote_records', 'readwrite');
-                const store = tx.objectStore('vote_records');
-                store.put({ id: 'has_voted', boothId: boothId, timestamp: new Date().getTime() });
-            } catch (e) {
-                console.warn("IndexedDB save failed", e);
-            }
+                tx.objectStore('vote_records').put({ id: 'has_voted', boothId: boothId });
+            } catch (e) {}
+            
+            await saveCacheStorage(boothId);
         }
 
-        // 位置情報チェック (Haversine formula)
+        // ==========================================
+        // 位置情報チェック
+        // ==========================================
         function getDistanceFromLatLonInM(lat1, lon1, lat2, lon2) {
             const R = 6371000; 
             const dLat = (lat2 - lat1) * (Math.PI / 180);
@@ -425,17 +471,14 @@
                         }
                     },
                     (error) => {
-                        // エラーハンドリングの緩和：屋内等で取得できない場合の初回ブロックを防ぐ
                         if (error.code === error.PERMISSION_DENIED) {
                             updateCheckItem('chk-gps', 'error', '位置情報: 許可されていません');
                             reject(new Error("位置情報の取得が許可されていません。設定をオンにして再読み込みしてください。"));
                         } else {
-                            // タイムアウトや取得不能時は、電波状況が悪い屋内と判定し、利便性優先で通過させる（フォールバック）
                             updateCheckItem('chk-gps', 'warning', '位置情報: 屋内判定 (スキップして続行)');
                             resolve(true);
                         }
                     },
-                    // enableHighAccuracyをfalseにすることで、GPS電波が届かない屋内でも基地局情報等で素早く取得可能にする
                     { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
                 );
             });
@@ -454,13 +497,13 @@
                 }
                 document.getElementById('booth-display').textContent = `ブース番号: ${currentBoothId}`;
 
-                // ローカルの投票履歴チェック（3重チェック）
+                // ローカルの投票履歴チェック（4重チェック）
                 await checkLocalVoteRecord();
 
-                // 強化版フィンガープリント生成（被り防止シード入り）
+                // 強化版フィンガープリント生成（別ブラウザでも同じ値になりやすい）
                 generatedVisitorId = await generateFingerprint();
 
-                // 位置情報チェック（屋内フォールバック付き）
+                // 位置情報チェック
                 await checkLocation();
 
                 updateUI('ready', '準備完了。ボタンを押して投票してください。');
@@ -476,7 +519,6 @@
 
             try {
                 const timestamp = new Date().getTime();
-                // ペイロード構造の構築。サーバー側と同じフォーマットで連結
                 const payloadString = `${currentBoothId}:${generatedVisitorId}:${timestamp}:${SECURITY_SALT}`;
                 const signature = await sha256(payloadString);
 
@@ -494,21 +536,14 @@
                     body: JSON.stringify(postData)
                 });
 
-                if (!response.ok) {
-                    throw new Error(`サーバー通信エラー (${response.status})`);
-                }
+                if (!response.ok) throw new Error(`サーバー通信エラー (${response.status})`);
 
-                // GASからのレスポンスを堅牢にパース
                 const textResult = await response.text();
                 let result;
-                try {
-                    result = JSON.parse(textResult);
-                } catch (e) {
-                    throw new Error("サーバーからの応答形式が不正です。");
-                }
+                try { result = JSON.parse(textResult); } 
+                catch (e) { throw new Error("サーバーからの応答形式が不正です。"); }
 
                 if (result.success) {
-                    // サーバーで成功判定が出た場合のみ、ローカルストレージに「投票済み」を記録する
                     await saveLocalVoteRecord(currentBoothId);
                     updateUI('success', '投票が完了しました。ありがとうございました！');
                 } else {
